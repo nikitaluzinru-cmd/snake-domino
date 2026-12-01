@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#1f5f4a">
+<link rel="icon" href="icon-192.png">
+<title>Змейка-домино</title>
+<style>
+:root{--bg:#f3efe6;--fg:#23201a;--card:#fffdf7;--mut:#6f685a;--acc:#c0562b;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#16150f;--fg:#f1ecdf;--card:#232118;--mut:#a39c8a;--acc:#ff9a6b}}
+:root[data-theme="dark"]{--bg:#16150f;--fg:#f1ecdf;--card:#232118;--mut:#a39c8a;--acc:#ff9a6b}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:600px;margin:0 auto;padding:14px}
+h1{font-size:22px;margin:0 0 10px}
+.hud{display:flex;gap:8px;margin-bottom:10px}
+.hud div{flex:1;background:var(--card);border-radius:10px;padding:6px 10px;text-align:center;font-size:12px;color:var(--mut)}
+.hud b{display:block;font-size:22px;color:var(--fg)}
+.hud .need b{color:var(--acc)}
+.box{position:relative}
+canvas{width:100%;height:auto;display:block;border-radius:12px;touch-action:none;background:#1f5f4a}
+.ov{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(10,25,20,.8);color:#fff;border-radius:12px;text-align:center;padding:20px}
+.ov h2{margin:0 0 8px;font-size:26px}
+.ov p{margin:0 0 16px;max-width:420px;font-size:14px;opacity:.9}
+.ov button{font:inherit;font-weight:600;border:0;border-radius:10px;padding:10px 26px;background:#ffd166;color:#3a2a00;cursor:pointer}
+.hint{font-size:13px;color:var(--mut);margin-top:10px}
+html,body{overscroll-behavior:none;touch-action:manipulation;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none}
+.pad{display:none;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(2,64px);gap:8px;max-width:240px;margin:14px auto 0}
+.pad button{font:inherit;font-size:26px;border:0;border-radius:14px;background:var(--card);color:var(--fg);touch-action:manipulation}
+.pad button:active{background:var(--acc);color:#fff}
+.pad .u{grid-column:2;grid-row:1}.pad .l{grid-column:1;grid-row:2}.pad .dn{grid-column:2;grid-row:2}.pad .r{grid-column:3;grid-row:2}
+@media (pointer:coarse){.pad{display:grid}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>🐍 Змейка-домино</h1>
+<div class="hud">
+<div>Очки<b id="sc">0</b></div>
+<div>Рекорд<b id="bs">0</b></div>
+<div class="need">Нужна половинка<b id="nd">–</b></div>
+</div>
+<div class="box">
+<canvas id="c"></canvas>
+<div class="ov" id="ov"><h2>Змейка-домино</h2><p>Ты — цепочка костяшек. Съедай только те доминошки, у которых одна из половинок совпадает с числом на голове (оно в счётчике «Нужна половинка»). Подходящие половинки подсвечены. Не подошла — игра окончена. Дубль даёт ×2.</p><button id="go">Играть</button></div>
+</div>
+<div class="pad"><button class="u" data-d="0,-1" aria-label="Вверх">▲</button><button class="l" data-d="-1,0" aria-label="Влево">◀</button><button class="dn" data-d="0,1" aria-label="Вниз">▼</button><button class="r" data-d="1,0" aria-label="Вправо">▶</button></div>
+<div class="hint">Управление: свайп по полю или кнопки; на компьютере — стрелки/WASD, пробел — пауза.</div>
+</div>
+<script>
+const N=20,C=28,cv=document.getElementById('c'),x=cv.getContext('2d');
+cv.width=cv.height=N*C;
+const $=id=>document.getElementById(id);
+let snake,vals,dir,nd,tiles,score,best=0,state='idle',timer,delay;
+try{best=+localStorage.getItem('sd_best')||0}catch(e){}
+const rnd=n=>Math.random()*n|0;
+const open=()=>vals[vals.length-1];
+const PIPS=[[],[[.5,.5]],[[.28,.28],[.72,.72]],[[.28,.28],[.5,.5],[.72,.72]],[[.28,.28],[.72,.28],[.28,.72],[.72,.72]],[[.28,.28],[.72,.28],[.5,.5],[.28,.72],[.72,.72]],[[.28,.22],[.72,.22],[.28,.5],[.72,.5],[.28,.78],[.72,.78]]];
+
+function occ(px,py){
+  if(px<0||py<0||px>=N||py>=N)return true;
+  if(snake.some(s=>s.x==px&&s.y==py))return true;
+  return tiles.some(t=>t.c.some(c=>c.x==px&&c.y==py));
+}
+function spawn(force){
+  const h=snake[snake.length-1];
+  for(let k=0;k<300;k++){
+    const x0=rnd(N),y0=rnd(N),hz=rnd(2)==0,x1=x0+(hz?1:0),y1=y0+(hz?0:1);
+    if(occ(x0,y0)||occ(x1,y1)||Math.abs(x0-h.x)+Math.abs(y0-h.y)<4)continue;
+    let a=rnd(7),b=rnd(7);
+    if(force){if(rnd(2))a=open();else b=open()}
+    tiles.push({c:[{x:x0,y:y0,v:a},{x:x1,y:y1,v:b}]});return;
+  }
+}
+function fill(){
+  while(tiles.length<4)spawn(false);
+  if(!tiles.some(t=>t.c.some(c=>c.v==open()))){tiles.shift();spawn(true)}
+}
+function reset(){
+  snake=[{x:8,y:10},{x:9,y:10},{x:10,y:10}];
+  vals=[rnd(7),rnd(7),rnd(7)];
+  dir={x:1,y:0};nd=dir;tiles=[];score=0;delay=170;
+  fill();hud();draw();
+}
+function hud(){$('sc').textContent=score;$('bs').textContent=best;$('nd').textContent=open()}
+function show(t,p,b){$('ov').innerHTML='<h2>'+t+'</h2><p>'+p+'</p><button id="go">'+b+'</button>';$('ov').style.display='flex';$('go').onclick=start}
+function hide(){$('ov').style.display='none'}
+function start(){
+  if(state=='pause'){state='run';hide();loop();return}
+  reset();state='run';hide();loop();
+}
+function loop(){
+  if(state!='run')return;
+  step();
+  if(state=='run')timer=setTimeout(loop,delay);
+}
+function end(msg){
+  state='over';if(navigator.vibrate)navigator.vibrate([60,40,60]);
+  if(score>best){best=score;try{localStorage.setItem('sd_best',best)}catch(e){}}
+  hud();draw();
+  show('Игра окончена',msg+'. Очки: '+score,'Ещё раз');
+}
+function step(){
+  dir=nd;
+  const h=snake[snake.length-1],nx=h.x+dir.x,ny=h.y+dir.y;
+  if(nx<0||ny<0||nx>=N||ny>=N)return end('Врезался в стену');
+  if(snake.some((s,i)=>i>0&&s.x==nx&&s.y==ny))return end('Укусил себя');
+  const ti=tiles.findIndex(t=>t.c.some(c=>c.x==nx&&c.y==ny));
+  if(ti<0){
+    for(let i=0;i<snake.length-1;i++)snake[i]={x:snake[i+1].x,y:snake[i+1].y};
+    snake[snake.length-1]={x:nx,y:ny};
+  }else{
+    const t=tiles[ti],a=t.c.find(c=>c.x==nx&&c.y==ny),b=t.c.find(c=>c!==a);
+    if(a.v!=open())return end('Не подошло: '+a.v+' ≠ '+open());
+    snake.push({x:a.x,y:a.y},{x:b.x,y:b.y});
+    vals.push(a.v,b.v);
+    score+=((a.v+b.v)||1)*(a.v==b.v?2:1);
+    tiles.splice(ti,1);if(navigator.vibrate)navigator.vibrate(20);
+    delay=Math.max(70,delay-4);
+    fill();
+  }
+  hud();draw();
+}
+function pips(cx,cy,v,col){
+  x.fillStyle=col;
+  for(const[p,q]of PIPS[v]){x.beginPath();x.arc(cx*C+p*C,cy*C+q*C,C*.09,0,7);x.fill()}
+}
+function rr(px,py,w,h,r,fill,stroke){
+  x.beginPath();x.roundRect(px,py,w,h,r);x.fillStyle=fill;x.fill();
+  if(stroke){x.strokeStyle=stroke;x.lineWidth=1.5;x.stroke()}
+}
+function draw(){
+  for(let i=0;i<N;i++)for(let j=0;j<N;j++){x.fillStyle=(i+j)%2?'#1f5f4a':'#236651';x.fillRect(i*C,j*C,C,C)}
+  const o=open();
+  for(const t of tiles){
+    const [a,b]=t.c,px=Math.min(a.x,b.x)*C+2,py=Math.min(a.y,b.y)*C+2;
+    const w=(a.y==b.y?2*C:C)-4,h=(a.x==b.x?2*C:C)-4;
+    rr(px,py,w,h,6,'#f7f1df','#c9bc98');
+    x.strokeStyle='#b5a77f';x.lineWidth=1.5;x.beginPath();
+    if(a.y==b.y){x.moveTo(px+w/2,py+5);x.lineTo(px+w/2,py+h-5)}else{x.moveTo(px+5,py+h/2);x.lineTo(px+w-5,py+h/2)}
+    x.stroke();
+    for(const c of t.c){
+      if(c.v==o){x.fillStyle='rgba(60,220,110,.45)';x.fillRect(c.x*C+3,c.y*C+3,C-6,C-6)}
+      pips(c.x,c.y,c.v,'#2a2418');
+    }
+  }
+  snake.forEach((s,i)=>{
+    const hd=i==snake.length-1;
+    rr(s.x*C+1.5,s.y*C+1.5,C-3,C-3,6,hd?'#ffd166':'#26455a',hd?'#fff3c4':'#5fb4e6');
+    pips(s.x,s.y,vals[i],hd?'#3a2a00':'#dff3ff');
+    if(hd){x.fillStyle='#d9480f';x.beginPath();x.arc(s.x*C+C/2+dir.x*C*.4,s.y*C+C/2+dir.y*C*.4,3,0,7);x.fill()}
+  });
+}
+function turn(dx,dy){
+  if(state=='idle'||state=='over'){start()}
+  if(state=='pause'){start()}
+  if(dx==-dir.x&&dy==-dir.y)return;
+  nd={x:dx,y:dy};
+}
+const K={ArrowUp:[0,-1],w:[0,-1],ArrowDown:[0,1],s:[0,1],ArrowLeft:[-1,0],a:[-1,0],ArrowRight:[1,0],d:[1,0]};
+addEventListener('keydown',e=>{
+  const k=e.key.length==1?e.key.toLowerCase():e.key;
+  if(K[k]){e.preventDefault();turn(...K[k])}
+  else if(k==' '||k=='p'){
+    e.preventDefault();
+    if(state=='run'){state='pause';show('Пауза','Нажми, чтобы продолжить','Продолжить')}
+    else if(state=='pause')start();
+  }
+});
+let tx,ty;
+cv.addEventListener('touchstart',e=>{tx=e.touches[0].clientX;ty=e.touches[0].clientY},{passive:true});
+cv.addEventListener('touchmove',e=>{
+  const t=e.touches[0],dx=t.clientX-tx,dy=t.clientY-ty;
+  if(Math.max(Math.abs(dx),Math.abs(dy))<16)return;
+  if(Math.abs(dx)>Math.abs(dy))turn(dx>0?1:-1,0);else turn(0,dy>0?1:-1);
+  tx=t.clientX;ty=t.clientY;
+},{passive:true});
+document.querySelectorAll('.pad button').forEach(b=>b.addEventListener('pointerdown',e=>{e.preventDefault();turn(...b.dataset.d.split(',').map(Number))}));
+$('go').onclick=start;
+reset();
+</script>
+<script>if("serviceWorker"in navigator)addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}));</script>
+</body>
+</html>
